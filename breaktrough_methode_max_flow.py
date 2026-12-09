@@ -7,31 +7,35 @@ class BreakthroughPDAM:
     self.nodes = nodes
     self.capacity = {u: {} for u in nodes}
     self.flow = {u: {} for u in nodes}
+    self.edges = []  # menyimpan urutan arc asli (u, v)
 
   def add_edge(self, u, v, cap):
-    self.capacity[u][v] = self.capacity[u].get(v, 0.0) + float(cap)
+    cap_val = float(cap)
+    if v not in self.capacity[u]:
+      self.edges.append((u, v))
+    self.capacity[u][v] = self.capacity[u].get(v, 0.0) + cap_val
     self.flow[u][v] = self.flow[u].get(v, 0.0)
-    # Inisialisasi arc balik untuk kebutuhan pembatalan aliran (backward flow)
+
+    # Inisialisasi arc balik untuk struktur residual
     if u not in self.capacity[v]:
       self.capacity[v][u] = 0.0
     if u not in self.flow[v]:
       self.flow[v][u] = 0.0
 
   def _forward_slack(self, u, v):
-    # Sisa kapasitas maju pada arc u -> v
+    # Kapasitas sisa maju pada arc u -> v: cap(u, v) - flow(u, v)
     cap = self.capacity.get(u, {}).get(v, 0.0)
     flw = self.flow.get(u, {}).get(v, 0.0)
     return cap - flw
 
   def _backward_slack(self, u, v):
-    # Aliran yang bisa ditarik balik pada arc v -> u (residual reverse arc u -> v)
+    # Kapasitas sisa mundur (aliran yang dapat ditarik balik dari v -> u): flow(v, u)
     return self.flow.get(v, {}).get(u, 0.0)
 
   def _labeling_pass(self, source, sink):
     """
-        Melakukan langkah pelabelan (labeling) pada Breakthrough Method.
-        Setiap simpul j yang terlabel mendapat label:
-          (prev_node, max_flow_to_j, direction)
+        Melakukan pelabelan pada Breakthrough Method:
+        label[v] = (prev_node, delta_flow_to_v, direction)
         """
     labels = {node: None for node in self.nodes}
     order = []
@@ -46,7 +50,7 @@ class BreakthroughPDAM:
       u = queue.popleft()
       _, u_flow, _ = labels[u]
 
-      # 1. Forward labeling: u -> v jika sisa kapasitas maju > 0
+      # 1. Forward labeling: u -> v jika forward slack > 0
       for v in self.nodes:
         if labels[v] is None:
           f_slack = self._forward_slack(u, v)
@@ -62,7 +66,7 @@ class BreakthroughPDAM:
       if breakthrough:
         break
 
-      # 2. Backward labeling: u -> v jika ada aliran pada arc v -> u yang bisa dikurangi
+      # 2. Backward labeling: u -> v jika backward slack (flow pada v -> u) > 0
       for v in self.nodes:
         if labels[v] is None:
           b_slack = self._backward_slack(u, v)
@@ -101,13 +105,13 @@ class BreakthroughPDAM:
       total_flow=0.0,
       status="",
   ):
-    print("=" * 72)
+    print("=" * 88)
     if iteration == 0:
       print("KONDISI AWAL (ITERASI 0 - ALIRAN AWAL = 0)")
     else:
       print(f"ITERASI KE-{iteration} | STATUS: {status}")
       if order:
-        print("Urutan Pelabelan Simpul:")
+        print("\nUrutan Pelabelan Simpul:")
         for node in order:
           prev_node, val, dir_sign = labels[node]
           if prev_node is None:
@@ -123,15 +127,22 @@ class BreakthroughPDAM:
         print(f"Nilai Breakthrough : {bottleneck:.3f}")
 
     print(f"Total Flow Saat Ini: {total_flow:.3f}")
-    print("-" * 72)
-    print(f"{'Asal':<24} {'Tujuan':<20} {'Flow':>11} {'Kapasitas':>13}")
-    print("-" * 72)
-    for u in self.nodes:
-      for v, cap in self.capacity[u].items():
-        if cap > 0 or self.flow[u][v] > 0:
-          f_val = max(0.0, self.flow[u][v])
-          print(f"{u:<24} {v:<20} {f_val:>11.3f} {cap:>13.3f}")
-    print("=" * 72)
+    print("-" * 88)
+    print(
+        f"{'Asal':<24} {'Tujuan':<20} {'Flow':>10} {'Cap':>10}"
+        f" {'Res Maju(+)':>11} {'Res Mundur(-)':>13}"
+    )
+    print("-" * 88)
+    for u, v in self.edges:
+      cap = self.capacity[u][v]
+      flw = max(0.0, self.flow[u][v])
+      res_forward = max(0.0, cap - flw)
+      res_backward = flw
+      print(
+          f"{u:<24} {v:<20} {flw:>10.3f} {cap:>10.3f}"
+          f" {res_forward:>11.3f} {res_backward:>13.3f}"
+      )
+    print("=" * 88)
 
   def solve(self, source, sink, jeda_per_iterasi=True):
     total_flow = 0.0
@@ -166,12 +177,11 @@ class BreakthroughPDAM:
         if dir_sign == "+":
           self.flow[u][v] += bottleneck
         else:
-          # Mengurangi aliran yang sebelumnya mengalir pada arc v -> u
           self.flow[v][u] -= bottleneck
 
       total_flow += bottleneck
 
-      # Tampilkan hasil iterasi ini terlebih dahulu
+      # Tampilkan hasil iterasi + residual network terlebih dahulu
       self.print_iteration(
           iteration=iteration,
           labels=labels,
@@ -184,8 +194,8 @@ class BreakthroughPDAM:
 
       if jeda_per_iterasi:
         input(
-            f"Hasil Iterasi ke-{iteration} ditampilkan. Tekan ENTER untuk lanjut"
-            " ke iterasi berikutnya..."
+            f"Hasil & residual Iterasi ke-{iteration} ditampilkan. Tekan ENTER"
+            " untuk lanjut..."
         )
 
     print(f"\nMAXIMUM FLOW OPTIMAL (BREAKTHROUGH METHOD): {total_flow:.3f}")
@@ -206,12 +216,12 @@ if __name__ == "__main__":
 
   net = BreakthroughPDAM(nodes)
 
-  # 1. Source -> Instalasi Pengolahan[cite: 1]
+  # 1. Source -> Instalasi Pengolahan
   net.add_edge("PDAM Surya Sembada (S)", "Ngagel II", 431)
   net.add_edge("PDAM Surya Sembada (S)", "Ngagel I", 5739)
   net.add_edge("PDAM Surya Sembada (S)", "Karang Pilang III", 5534)
 
-  # 2. Instalasi Pengolahan -> Zona[cite: 1]
+  # 2. Instalasi Pengolahan -> Zona
   net.add_edge("Ngagel II", "Zona 3", 431)
   net.add_edge("Ngagel II", "Zona 1", 0)
 
@@ -221,7 +231,7 @@ if __name__ == "__main__":
   net.add_edge("Karang Pilang III", "Zona 1", 0)
   net.add_edge("Karang Pilang III", "Zona 2", 4230.794)
 
-  # 3. Zona -> Konsumen (Sink)[cite: 1]
+  # 3. Zona -> Konsumen (Sink)
   net.add_edge("Zona 3", "Konsumen (T)", 2306.373)
   net.add_edge("Zona 1", "Konsumen (T)", 3501.910)
   net.add_edge("Zona 2", "Konsumen (T)", 4230.794)
